@@ -1,0 +1,188 @@
+{
+  "info": {
+    "name": "sis-mlops",
+    "description": "API de pronóstico de atenciones mensuales del SIS. Defina base_url (p. ej. http://127.0.0.1:8010 por túnel SSH) y api_key.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8010"
+    },
+    {
+      "key": "api_key",
+      "value": "cambiar"
+    }
+  ],
+  "item": [
+    {
+      "name": "sistema",
+      "item": [
+        {
+          "name": "Salud",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Modelo cargado', () => pm.expect(pm.response.json().model_loaded).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "modelo",
+      "item": [
+        {
+          "name": "Información del modelo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/model/info",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "model",
+                "info"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Recargar modelo",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/model/reload",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "model",
+                "reload"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "prediccion",
+      "item": [
+        {
+          "name": "Pronóstico (horizonte por defecto)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/predict",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "predict"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
+          "name": "Pronóstico 6 meses · Lima y Cusco · nivel I",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/predict",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "predict"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"horizon\": 6,\n  \"filters\": {\n    \"region\": [\n      \"LIMA\",\n      \"CUSCO\"\n    ],\n    \"nivel_eess\": [\n      \"I\"\n    ]\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Seis periodos', () => pm.expect(Object.keys(pm.response.json().totals_by_period).length).to.eql(6));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Horizonte inválido (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/predict",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "predict"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"horizon\": 99\n}"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
