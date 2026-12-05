@@ -1,0 +1,45 @@
+# =============================================================================
+# Hiperparámetros y espacio de búsqueda de Optuna por algoritmo.
+# Los mejores parámetros de `python main.py optimize` se guardan en
+# experiments/best_params.json y `train` los usa si existen.
+# =============================================================================
+
+optimization:
+  n_trials: 30
+  timeout_seconds: 1800
+
+models:
+  xgboost:
+    params:
+      n_estimators: 1000          # techo: el early stopping decide el número real
+      learning_rate: 0.05
+      max_depth: 6
+      min_child_weight: 1
+      subsample: 0.8
+      colsample_bytree: 0.8
+      reg_lambda: 1.0
+      reg_alpha: 0.0
+      objective: reg:squarederror
+      tree_method: hist
+      n_jobs: -1
+    search_space:
+      learning_rate: {type: float, low: 0.01, high: 0.3, log: true}
+      max_depth: {type: int, low: 3, high: 10}
+      min_child_weight: {type: int, low: 1, high: 10}
+      subsample: {type: float, low: 0.5, high: 1.0}
+      colsample_bytree: {type: float, low: 0.5, high: 1.0}
+      reg_lambda: {type: float, low: 0.001, high: 10.0, log: true}
+      reg_alpha: {type: float, low: 0.001, high: 10.0, log: true}
+
+  random_forest:
+    params:
+      n_estimators: 500
+      max_depth: 16
+      min_samples_leaf: 2
+      max_features: 0.7
+      n_jobs: -1
+    search_space:
+      n_estimators: {type: int, low: 200, high: 1000}
+      max_depth: {type: int, low: 6, high: 30}
+      min_samples_leaf: {type: int, low: 1, high: 10}
+      max_features: {type: float, low: 0.3, high: 1.0}

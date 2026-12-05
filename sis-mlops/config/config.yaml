@@ -1,0 +1,121 @@
+# =============================================================================
+# sis-mlops · configuración de comportamiento (versionada)
+# Los secretos NO van aquí: van en .env (ver .env.example).
+# Cada sección se valida con Pydantic (extra="forbid"): un error de tipeo falla al cargar.
+# =============================================================================
+
+project:
+  name: sis-mlops
+  version: 1.0.0
+  random_state: 42
+
+# Rutas relativas a la raíz del proyecto (donde está config/config.yaml).
+paths:
+  source: datasets/source         # fuente local que simula la capa Silver
+  raw: datasets/raw
+  interim: datasets/interim
+  processed: datasets/processed
+  models: models
+  experiments: experiments
+  reports: reports
+  logs: logs
+
+data:
+  source: local                   # local | minio (SIS_DATA_SOURCE lo reemplaza)
+  minio:
+    bucket: analitica-datos
+    prefix: silver/sis/
+  local:
+    pattern: "**/*.parquet"       # ignora _SUCCESS.json y cualquier otro archivo
+  columns:
+    year_column: ano
+    month_column: mes
+    target_column: atenciones
+    # Una serie por región × nivel de establecimiento (~25 × 4 = 100 series).
+    group_columns: [region, nivel_eess]
+    categorical_columns: [region, nivel_eess]
+  ingestion:
+    # La capa Silver tiene ~75 M filas en 755 archivos: se leen solo 5 columnas
+    # y se pre-agrega por mes en cada archivo (→ ~82 mil filas en memoria).
+    select_columns: true
+    aggregate_on_read: true
+    count_column: n_registros
+  validation:
+    min_rows: 100
+    min_months: 30                # 12 de calentamiento + validación + test + entrenamiento
+    max_null_ratio: 0.05
+    max_duplicate_ratio: 0.01
+    allow_negative_target: false
+    fail_on_error: true
+
+preprocessing:
+  unknown_label: DESCONOCIDO
+  strip_accents: true             # ÁNCASH y ANCASH deben ser la misma serie
+  drop_duplicates: true
+  fill_missing_months: true       # un mes sin registros en una serie es 0 atenciones
+  drop_incomplete_last_month: true
+  # El último mes cargado suele ser parcial: se descarta si su total es < 60 %
+  # de la mediana de los 12 meses previos.
+  incomplete_month_ratio: 0.6
+  exclude_values: {}              # p. ej. {region: [DESCONOCIDO]} para no entrenar con ellas
+  outliers:
+    method: iqr                   # iqr | none
+    factor: 3.0                   # 3·IQR: solo recorta picos extremos (errores de carga)
+
+features:
+  horizon: 1                      # pronóstico recursivo de un paso: lags desde t-1
+  lags: [1, 2, 3, 6, 12]
+  rolling_windows: [3, 6, 12]
+  ewm_alpha: 0.3
+  calendar_features: true
+  include_group_features: true    # región y nivel como categóricas nativas
+  drop_warmup: true               # descarta filas sin el lag más largo
+
+split:
+  validation_months: 6            # early stopping
+  test_months: 6                  # evaluación final (nunca vista en el ajuste)
+  cv_folds: 3                     # ventana expansiva para Optuna
+
+model:
+  algorithm: xgboost              # xgboost | random_forest
+  # log1p se probó y empeoró el WAPE de 4,8 % a 8,8 %: queda como opción documentada.
+  target_transform: none          # none | log1p
+  early_stopping_rounds: 50
+  refit_on_full_data: true
+
+evaluation:
+  # WAPE: robusto a la escala y a series con valores cercanos a 0 (el MAPE global
+  # llegó a 54 % por 15 series ínfimas de nivel 0).
+  primary_metric: wape
+  promotion_tolerance: 0.0        # mejora relativa mínima para promover al challenger
+
+mlflow:
+  enabled: true
+  required: false                 # si MLflow no responde, se continúa con el registro local
+  experiment_name: sis-atenciones-forecast
+  registered_model_name: sis-xgb-atenciones
+  champion_alias: champion
+
+artifacts:
+  upload_to_minio: false
+  bucket: mlops-artifacts
+  prefix: sis-mlops/
+
+inference:
+  default_horizon: 3
+  max_horizon: 12
+  # El nivel 0 se entrena (excluirlo empeoraba I/II/III) pero no se publica: es ruidoso.
+  exclude_values:
+    nivel_eess: ["0"]
+
+monitoring:
+  current_window_months: 6
+  psi_threshold: 0.2
+  ks_pvalue_threshold: 0.05
+  drift_share_threshold: 0.3      # drift si > 30 % de las variables cambian
+  max_metric_degradation: 0.15    # reentrenar si la métrica empeora > 15 %
+
+api:
+  title: SIS MLOps · API de pronóstico de atenciones
+  host: 0.0.0.0
+  port: 8000
