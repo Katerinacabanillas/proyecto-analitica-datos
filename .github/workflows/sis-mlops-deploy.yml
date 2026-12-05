@@ -1,0 +1,110 @@
+# =============================================================================
+# sis-mlops · CI (lint → test) y despliegue al VPS por SSH
+# Secrets: VPS_HOST, VPS_USER, VPS_SSH_KEY, VPS_PORT · Variable: VPS_REPO_PATH
+# =============================================================================
+name: sis-mlops-deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sis-mlops/**"
+      - ".github/workflows/sis-mlops-deploy.yml"
+  pull_request:
+    paths:
+      - "sis-mlops/**"
+  workflow_dispatch:
+    inputs:
+      entrenar:
+        description: "Ejecutar el pipeline de entrenamiento tras desplegar"
+        type: boolean
+        default: false
+      optimizar:
+        description: "Incluir Optuna en el entrenamiento"
+        type: boolean
+        default: false
+
+concurrency:
+  group: sis-mlops-${{ github.ref }}
+  cancel-in-progress: false  # nunca cortar un despliegue a medias
+
+defaults:
+  run:
+    working-directory: sis-mlops
+
+jobs:
+  ci:
+    name: Lint y pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: sis-mlops/pyproject.toml
+      - name: Instalar dependencias
+        run: pip install -e ".[dev]"
+      - name: Ruff (lint)
+        run: ruff check src tests main.py
+      - name: Ruff (formato)
+        run: ruff format --check src tests main.py
+      - name: Mypy
+        run: mypy
+      - name: Pytest
+        run: pytest --cov --cov-report=term --cov-report=xml --junitxml=junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reportes-pruebas
+          path: |
+            sis-mlops/junit.xml
+            sis-mlops/coverage.xml
+
+  deploy:
+    name: Desplegar en el VPS
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Desplegar por SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          SHA: ${{ github.sha }}
+          REPO_PATH: ${{ vars.VPS_REPO_PATH }}
+          ENTRENAR: ${{ github.event.inputs.entrenar || 'false' }}
+          OPTIMIZAR: ${{ github.event.inputs.optimizar || 'false' }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT }}
+          envs: SHA,REPO_PATH,ENTRENAR,OPTIMIZAR
+          command_timeout: 60m
+          script: |
+            set -euo pipefail
+            cd "${REPO_PATH:-/u01/sum}"
+            git fetch --all --prune
+            git reset --hard "$SHA"
+            cd sis-mlops
+            if [ ! -f .env ]; then
+              echo "ERROR: falta sis-mlops/.env en el servidor (copiar de .env.example)"; exit 1
+            fi
+            docker compose build
+            docker compose up -d api mlflow
+            if [ "$ENTRENAR" = "true" ]; then
+              EXTRA=""; [ "$OPTIMIZAR" = "true" ] && EXTRA="--optimize"
+              docker compose --profile jobs run --rm trainer pipeline $EXTRA
+              docker compose exec -T api curl -fsS -X POST http://127.0.0.1:8000/model/reload \
+                -H "X-API-Key: $(grep -E '^API_KEY=' .env | cut -d= -f2-)" || true
+            fi
+            # Healthcheck DENTRO del contenedor: no depende del puerto publicado en el host.
+            for i in $(seq 1 12); do
+              if docker compose exec -T api curl -fsS http://127.0.0.1:8000/health; then
+                echo; echo "API saludable"; break
+              fi
+              [ "$i" = 12 ] && { echo "La API no respondió"; docker compose logs --tail=80 api; exit 1; }
+              sleep 5
+            done
+            docker image prune -f
